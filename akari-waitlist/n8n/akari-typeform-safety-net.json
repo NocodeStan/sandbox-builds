@@ -1,0 +1,644 @@
+{
+  "name": "Akari Waitlist · Typeform Safety Net",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Typeform safety net (daily 6:15am New York)\nTypeform switches a webhook off after a failed delivery and never tries again (13 Nov). Each morning this checks the waitlist form's webhook and switches it back on, or recreates it. It re-sends any response from the last `lookbackDays` whose email has **no Waitlist row at all**, with the full form definition, so the intake adds them with their original sign-up date. Anyone already on the Waitlist is never re-sent (they may have left since); while the webhook was off they are listed for a person to check. An email goes to `alertEmails` only when something was fixed or the form has gone quiet, and the same note is logged as **Typeform Check**.",
+        "height": 220,
+        "width": 1900,
+        "color": 7
+      },
+      "id": "622a249c-ece8-4042-a1db-07872de2829b",
+      "name": "Note: Typeform Safety Net",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "1f562669-34ad-4e0a-a357-f3e513429359",
+      "name": "Daily 6:15am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5a10cec6-ad9a-487e-a474-1372b31add26",
+      "name": "Run Now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─────────────────────────────────────────────────────────────\n//  AKARI · TYPEFORM SAFETY NET · CONFIG\n//  Once a day: make sure the waitlist form is still sending sign-ups to the intake, and bring in\n//  anyone it missed. Runs as its own workflow, so the live intake is never touched or unpublished.\n// ─────────────────────────────────────────────────────────────\nconst cfg = {\n  airtableBaseId: 'appXXXXXXXXXXXXXX', // same base as the waitlist workflow\n  airtableApi: 'https://api.airtable.com/v0',\n  tables: { waitlist: 'Waitlist', log: 'Activity Log' },\n\n  typeformApi: 'https://api.typeform.com',\n  formId: 'XXXXXXXX', // the live waitlist form (Typeform URL: form.typeform.com/to/<formId>)\n  intakeUrl: 'https://YOUR-N8N/webhook/akari-waitlist/intake', // the waitlist workflow's production intake URL\n  webhookTag: 'akari-waitlist-intake', // used only if the form's webhook has to be recreated\n\n  lookbackDays: 3, // responses checked each run; also the quiet-period alert\n  sendgridApi: 'https://api.sendgrid.com/v3/mail/send',\n  fromEmail: 'waitlist@YOUR-DOMAIN.com', // a verified SendGrid sender\n  fromName: 'Akari Sauna',\n  alertEmails: ['team@YOUR-DOMAIN.com'], // who hears when the safety net had to act\n};\n\ncfg.since = new Date(Date.now() - cfg.lookbackDays * 864e5).toISOString().replace(/\\.\\d+Z$/, 'Z');\nconst base = `${cfg.airtableApi}/${cfg.airtableBaseId}`;\ncfg.urls = {\n  waitlist: `${base}/${encodeURIComponent(cfg.tables.waitlist)}`,\n  log: `${base}/${encodeURIComponent(cfg.tables.log)}`,\n};\n\nreturn [{ json: { cfg } }];\n"
+      },
+      "id": "58c9e74e-14bb-4731-a7ff-cddf10a6956d",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.cfg.typeformApi }}/forms/{{ $('Config').first().json.cfg.formId }}/webhooks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": false,
+        "queryParameters": {
+          "parameters": []
+        },
+        "options": {}
+      },
+      "id": "74b5cee3-020e-4ec9-a366-92bd7fb9c463",
+      "name": "Get Webhooks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariTypeform",
+          "name": "Typeform API"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.cfg.typeformApi }}/forms/{{ $('Config').first().json.cfg.formId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": false,
+        "queryParameters": {
+          "parameters": []
+        },
+        "options": {}
+      },
+      "id": "e2c829a2-02e7-4e3a-a310-262b97baa3f3",
+      "name": "Get Form",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariTypeform",
+          "name": "Typeform API"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.cfg.typeformApi }}/forms/{{ $('Config').first().json.cfg.formId }}/responses",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "page_size",
+              "value": "1000"
+            },
+            {
+              "name": "since",
+              "value": "={{ $('Config').first().json.cfg.since }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "929cba23-016f-4563-a730-d2500aac3d90",
+      "name": "Get Responses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariTypeform",
+          "name": "Typeform API"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.cfg.urls.waitlist }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pageSize",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100,
+              "requestInterval": 500
+            }
+          }
+        }
+      },
+      "id": "53968c26-9e5b-4041-a0d4-3c09fd25cb9f",
+      "name": "Get Waitlist",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariAirtablePAT",
+          "name": "Airtable PAT (Akari)"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides what the safety net does today, from four reads: the form's webhooks, the form itself,\n// the last few days of responses, and the Waitlist.\n//\n//  · Webhook off or missing → switch it on (or recreate it) so sign-ups flow again.\n//  · A response from someone with no Waitlist row at all → re-send it to the intake, exactly as Typeform\n//    would have, with the full form definition (a real delivery only describes the questions that person saw).\n//    The intake gives them their original sign-up date, so they keep their place in line.\n//  · A response from someone already on the Waitlist whose row doesn't carry that sign-up time is NOT\n//    re-sent: they may have left the list since, and re-sending would put them back. While the webhook was\n//    off they are listed for a person to check (they may have picked a new location); otherwise the live\n//    webhook already delivered it and the intake handled it.\n//  · No responses at all in the lookback window → a \"quiet form\" alert.\nconst { cfg } = $('Config').first().json;\nconst body = (name) => { const j = $(name).first().json; return j && j.body !== undefined ? j.body : j; };\nconst hooks = (body('Get Webhooks') || {}).items || [];\nconst form = body('Get Form') || {};\nconst responses = ((body('Get Responses') || {}).items || []).filter((r) => r.submitted_at);\nconst rows = $('Get Waitlist').all().flatMap((i) => i.json.records || []);\nif (!Array.isArray(form.fields)) throw new Error(`Typeform safety net: could not read form ${cfg.formId}`);\n\n// 1 · The webhook\nconst hook = hooks.find((h) => h.url === cfg.intakeUrl);\nconst hookState = !hook ? 'missing' : hook.enabled ? 'on' : 'off';\nconst enable = hookState === 'on' ? null : {\n  tag: encodeURIComponent(hook ? hook.tag : cfg.webhookTag),\n  body: { url: cfg.intakeUrl, enabled: true, verify_ssl: true, event_types: { form_response: true } },\n};\n\n// 2 · The definition a webhook delivery carries, rebuilt for every question on the form\nconst fields = [];\nfor (const f of form.fields) {\n  if (f.type === 'contact_info') {\n    for (const s of (f.properties || {}).fields || []) fields.push({ id: s.id, ref: s.ref, type: s.type, title: s.title, properties: {} });\n  } else if (Array.isArray((f.properties || {}).choices)) {\n    fields.push({\n      id: f.id, ref: f.ref, type: f.type, title: f.title, properties: {},\n      allow_multiple_selections: !!f.properties.allow_multiple_selection,\n      choices: f.properties.choices.map((c) => ({ id: c.id, ref: c.ref, label: c.label })),\n    });\n  } else fields.push({ id: f.id, ref: f.ref, type: f.type, title: f.title, properties: {} });\n}\nconst definition = { id: form.id || cfg.formId, title: form.title || '', fields };\n\n// 3 · Who is missing\nconst lc = (s) => String(s || '').trim().toLowerCase();\nconst joined = new Map(); // email → sign-up times on the Waitlist\nfor (const r of rows) {\n  const e = lc(r.fields.Email);\n  if (!e) continue;\n  if (!joined.has(e)) joined.set(e, new Set());\n  if (r.fields['Joined At']) joined.get(e).add(Date.parse(r.fields['Joined At']));\n}\nconst emailOf = (r) => lc(((r.answers || []).find((a) => a.type === 'email') || {}).email);\nconst nameOf = (r) => (r.answers || []).filter((a) => a.type === 'text' && /name/i.test(((fields.find((f) => f.id === (a.field || {}).id) || {}).title) || '')).map((a) => a.text).join(' ').trim();\nconst day = (iso) => new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });\n\nconst payloads = [];\nconst missed = [];\nconst review = [];\nfor (const r of responses.slice().sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))) {\n  const email = emailOf(r);\n  if (!email) continue;\n  const times = joined.get(email);\n  const who = `${nameOf(r) || email} (signed up ${day(r.submitted_at)})`;\n  if (!times) {\n    missed.push(who);\n    payloads.push({\n      event_id: `safety-net-${r.token}`,\n      event_type: 'form_response',\n      form_response: { form_id: cfg.formId, token: r.token, landed_at: r.landed_at, submitted_at: r.submitted_at, definition, answers: r.answers || [], hidden: r.hidden || {} },\n    });\n  } else if (!times.has(Date.parse(r.submitted_at)) && hookState !== 'on') {\n    review.push(`${who}, ${email}`);\n  }\n}\nconst quiet = responses.length === 0;\n\n// 4 · What to tell the team\nconst lines = [];\nif (hookState === 'off') lines.push('The waitlist form had stopped sending sign-ups to the waitlist. It has been switched back on.');\nif (hookState === 'missing') lines.push('The waitlist form had no connection to the waitlist. It has been reconnected.');\nif (missed.length) lines.push(`${missed.length} sign-up${missed.length === 1 ? '' : 's'} had not reached the waitlist and ${missed.length === 1 ? 'has' : 'have'} been added with the original sign-up date: ${missed.join('; ')}.`);\nif (review.length) lines.push(`Already on the waitlist, but signed up again while the form was disconnected. Check in Typeform whether they chose a new location, and add it by hand if so: ${review.join('; ')}.`);\nif (quiet) lines.push(`No one has signed up through the waitlist form in the last ${cfg.lookbackDays} days. Check the form is still live and linked from the website.`);\n\nlet alert = null;\nlet log = null;\nif (lines.length) {\n  const subject = quiet && lines.length === 1 ? 'Waitlist form: no sign-ups in the last few days' : 'Waitlist form: sign-ups restored';\n  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  const text = `${lines.join('\\n\\n')}\\n\\nThis check runs every morning. Nothing needs doing unless a step above asks for it.`;\n  const html = `${lines.map((l) => `<p>${esc(l)}</p>`).join('')}<p style=\"color:#666\">This check runs every morning. Nothing needs doing unless a step above asks for it.</p>`;\n  alert = {\n    personalizations: [{ to: cfg.alertEmails.map((email) => ({ email })) }],\n    from: { email: cfg.fromEmail, name: cfg.fromName },\n    subject,\n    content: [{ type: 'text/plain', value: text }, { type: 'text/html', value: html }],\n  };\n  log = { records: [{ fields: { Summary: `Typeform check · ${subject}`, Timestamp: new Date().toISOString(), Event: 'Typeform Check', Source: 'Typeform', Detail: lines.join('\\n') } }], typecast: true };\n}\n\nreturn [{ json: { hookState, enable, payloads, missed: missed.length, review: review.length, quiet, alert, log } }];\n"
+      },
+      "id": "2111e40e-8281-49eb-adfc-cdb766266ef3",
+      "name": "Plan Typeform Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        80
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0e8c9287-333b-4e1e-aab6-bf6f2987c053",
+              "leftValue": "={{ !!$('Plan Typeform Check').first().json.enable }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b61763c7-9307-4073-aae4-3d5768987759",
+      "name": "Webhook Off?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Config').first().json.cfg.typeformApi }}/forms/{{ $('Config').first().json.cfg.formId }}/webhooks/{{ $('Plan Typeform Check').first().json.enable.tag }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Plan Typeform Check').first().json.enable.body) }}",
+        "options": {}
+      },
+      "id": "ea18acd4-62c1-4b9c-a084-79e3eee201da",
+      "name": "Switch Webhook On",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -120
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariTypeform",
+          "name": "Typeform API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9eb7e264-d5c7-473b-aed8-f3e094b7d513",
+              "leftValue": "={{ ($('Plan Typeform Check').first().json.payloads || []).length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2e6d59c4-6812-4174-ac53-011a8110f44f",
+      "name": "Any Missed Sign-ups?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per missed sign-up, each sent to the intake as a Typeform delivery.\nreturn $('Plan Typeform Check').first().json.payloads.map((p) => ({ json: p }));\n"
+      },
+      "id": "539ad325-323d-40bd-a021-1faf8b85f755",
+      "name": "Split Missed Sign-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        80
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.cfg.intakeUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3000
+            }
+          }
+        }
+      },
+      "id": "b6243fd5-a841-4b80-a682-a0103f1ee1fe",
+      "name": "Send to Intake",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5aab9048-61d8-439c-a1bd-bd49b7e96db2",
+              "leftValue": "={{ !!$('Plan Typeform Check').first().json.alert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2a2e1cd3-4e3b-4c9c-a4cd-091595e445e6",
+      "name": "Anything to Report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.cfg.sendgridApi }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Plan Typeform Check').first().json.alert) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "efa8af6a-755b-4425-a8a3-1b8922de6cf5",
+      "name": "Email the Team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        280
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariSendGridKey",
+          "name": "SendGrid API Key (Akari)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.cfg.urls.log }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Plan Typeform Check').first().json.log) }}",
+        "options": {}
+      },
+      "id": "f6a6c924-0870-4973-aceb-27f619fd025a",
+      "name": "Log Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        280
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "akariAirtablePAT",
+          "name": "Airtable PAT (Akari)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Daily 6:15am": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Now": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Get Webhooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Webhooks": {
+      "main": [
+        [
+          {
+            "node": "Get Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Form": {
+      "main": [
+        [
+          {
+            "node": "Get Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Responses": {
+      "main": [
+        [
+          {
+            "node": "Get Waitlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Waitlist": {
+      "main": [
+        [
+          {
+            "node": "Plan Typeform Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Typeform Check": {
+      "main": [
+        [
+          {
+            "node": "Webhook Off?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Any Missed Sign-ups?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Anything to Report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Off?": {
+      "main": [
+        [
+          {
+            "node": "Switch Webhook On",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Any Missed Sign-ups?": {
+      "main": [
+        [
+          {
+            "node": "Split Missed Sign-ups",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Split Missed Sign-ups": {
+      "main": [
+        [
+          {
+            "node": "Send to Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to Report?": {
+      "main": [
+        [
+          {
+            "node": "Email the Team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email the Team": {
+      "main": [
+        [
+          {
+            "node": "Log Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -242,6 +242,21 @@ What it does: pages through every member of each branch (about 45 requests, ~15 
 
 Limits: email is the only match key, so someone who buys under another email shows as *no Glofox account* and isn't credited (staff can see this in Glofox Check). The figures are monthly list prices, not collected cash; discounts and failed payments aren't visible through the member list.
 
+### 4.10 Typeform safety net (`akari-typeform-safety-net.json`, 1 Dec)
+**Why:** at 03:27 UTC on 13 Nov one Typeform delivery failed while the main workflow was being redeployed, and Typeform switched the intake webhook off a second later. It never retries, so 66 sign-ups (to 1 Dec) never reached Airtable. They were backfilled on 1 Dec with their original sign-up dates.
+
+**What it does** (daily 6:15am New York, its own workflow, so it never touches the live intake):
+- Reads the form's webhooks. Off → switched back on; missing → recreated (tag `webhookTag`).
+- Reads the form and the last `lookbackDays` (3) of responses, and the Waitlist.
+- A response whose email has **no Waitlist row at all** is re-sent to the intake with the full form definition (a real delivery only describes the questions that person saw, so a borrowed one drops other locations). The intake adds them with `Joined At` = the Typeform submission time.
+- Someone already on the Waitlist is **never** re-sent (they may have left since). While the webhook was off, a repeat sign-up from a listed person is named in the email for a person to check.
+- No responses at all in the window → "no sign-ups in the last few days" email.
+- Emails `alertEmails` and logs a **Typeform Check** row only when one of the above happened. Silent otherwise.
+
+**Setup:** Typeform personal token (forms:read, responses:read, webhooks:read, webhooks:write) as a Header Auth credential (`Authorization: Bearer <token>`); Config: `airtableBaseId`, `formId`, `intakeUrl`, `fromEmail`, `alertEmails`.
+
+**Deploying the main workflow:** updating a published workflow through the API unpublishes it for a moment, and any Typeform delivery in that window fails and switches the webhook off. Deploy outside sign-up peaks, and check the webhook is on afterwards (the safety net also repairs it next morning).
+
 ---
 
 ## 5. Node-by-node reference
@@ -410,6 +425,7 @@ Date-time fields: time zone America/New_York.
 - **Who is ready?** In the Line view, `Interest Confirmed At` shows who pressed "I'm still interested" in their heads-up.
 - **Reorder**: type a number in `Manual Rank` (1 = next). Clear it to go back to the rules.
 - **Pause everything**: set `engineEnabled: false` in Config. Links and Send Now keep working.
+- **"Waitlist form: sign-ups restored" email** (Typeform safety net): the form had stopped sending, and it was fixed automatically. Act only on a line that asks you to (a repeat sign-up to check in Typeform). **"No sign-ups in the last few days"**: check the form is live and linked from the website.
 - **"Temporary Airtable rate limit" email**: no action. Several things hit Airtable in the same second; it locks the base for 30s. Candidates were shown "try again in a minute" (their page retries by itself), saves wait the lockout out, and the hourly engine runs again next hour. Act only if it repeats every hour.
 - **Any other error email**: open the execution link, fix the cause, and retry it. If an engine run failed part-way, look for rows with `Status = Invited` from that run that have no matching `Invited` row in Activity Log, and press Send Now on them.
 

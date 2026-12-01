@@ -25,6 +25,8 @@ export const CREDS = {
   sendgrid: { httpHeaderAuth: { id: 'akariSendGridKey', name: 'SendGrid API Key (Akari)' } },
   // Multiple Headers Auth credential holding the Glofox headers (x-api-key, x-glofox-api-token, x-proxy-key).
   glofox: { httpMultipleHeadersAuth: { id: 'akariGlofoxHeaders', name: 'Glofox_headers' } },
+  // Header Auth: Authorization = "Bearer <Typeform personal token>" (forms:read, responses:read, webhooks:read, webhooks:write).
+  typeform: { httpHeaderAuth: { id: 'akariTypeform', name: 'Typeform API' } },
 };
 
 const node = (name, type, typeVersion, position, parameters, extra = {}) => ({
@@ -514,12 +516,76 @@ export function buildGlofoxSync() {
   };
 }
 
+// Typeform safety net: its own workflow, so checking the form never touches (or unpublishes) the live intake.
+export function buildTypeformSafetyNet() {
+  const to = (n) => [{ node: n, type: 'main', index: 0 }];
+  const typeformGet = (name, pos, path, query = []) => node(name, 'n8n-nodes-base.httpRequest', 4.2, pos, {
+    url: `={{ ${CFG('typeformApi')} }}/forms/{{ ${CFG('formId')} }}${path}`,
+    authentication: 'genericCredentialType',
+    genericAuthType: 'httpHeaderAuth',
+    sendQuery: query.length > 0,
+    queryParameters: { parameters: query },
+    options: {},
+  }, { credentials: CREDS.typeform, executeOnce: true, ...RETRY });
+  const nodes = [
+    sticky('Note: Typeform Safety Net', [-60, -280], 1900, 220, '### Typeform safety net (daily 6:15am New York)\nTypeform switches a webhook off after a failed delivery and never tries again (13 Nov). Each morning this checks the waitlist form\'s webhook and switches it back on, or recreates it. It re-sends any response from the last `lookbackDays` whose email has **no Waitlist row at all**, with the full form definition, so the intake adds them with their original sign-up date. Anyone already on the Waitlist is never re-sent (they may have left since); while the webhook was off they are listed for a person to check. An email goes to `alertEmails` only when something was fixed or the form has gone quiet, and the same note is logged as **Typeform Check**.', 7),
+    cron('Daily 6:15am', [0, 0], '15 6 * * *'),
+    node('Run Now', 'n8n-nodes-base.manualTrigger', 1, [0, 180], {}),
+    code('Config', [220, 80], 'typeform-safety-config'),
+    typeformGet('Get Webhooks', [440, 80], '/webhooks'),
+    typeformGet('Get Form', [660, 80], ''),
+    typeformGet('Get Responses', [880, 80], '/responses', [{ name: 'page_size', value: '1000' }, { name: 'since', value: `={{ ${CFG('since')} }}` }]),
+    airtableGet('Get Waitlist', [1100, 80], 'waitlist', '', { executeOnce: true }),
+    code('Plan Typeform Check', [1320, 80], 'typeform-safety-plan', { executeOnce: true }),
+    ifTrue('Webhook Off?', [1540, -120], "!!$('Plan Typeform Check').first().json.enable"),
+    httpJson('Switch Webhook On', [1760, -120], 'PUT', `={{ ${CFG('typeformApi')} }}/forms/{{ ${CFG('formId')} }}/webhooks/{{ $('Plan Typeform Check').first().json.enable.tag }}`,
+      "={{ JSON.stringify($('Plan Typeform Check').first().json.enable.body) }}", CREDS.typeform, {}, { executeOnce: true }),
+    ifTrue('Any Missed Sign-ups?', [1540, 80], "($('Plan Typeform Check').first().json.payloads || []).length > 0"),
+    code('Split Missed Sign-ups', [1760, 80], 'typeform-safety-split', { executeOnce: true }),
+    // The intake answers 200 only once rows are saved; one at a time, paced well under Airtable's limit.
+    node('Send to Intake', 'n8n-nodes-base.httpRequest', 4.2, [1980, 80], {
+      method: 'POST', url: `={{ ${CFG('intakeUrl')} }}`, sendBody: true, specifyBody: 'json', jsonBody: '={{ JSON.stringify($json) }}',
+      options: { batching: { batch: { batchSize: 1, batchInterval: 3000 } } },
+    }, { retryOnFail: true, maxTries: 3, waitBetweenTries: 5000 }),
+    ifTrue('Anything to Report?', [1540, 280], "!!$('Plan Typeform Check').first().json.alert"),
+    httpJson('Email the Team', [1760, 280], 'POST', `={{ ${CFG('sendgridApi')} }}`, "={{ JSON.stringify($('Plan Typeform Check').first().json.alert) }}",
+      CREDS.sendgrid, { response: { response: { responseFormat: 'text' } } }, { executeOnce: true }),
+    httpJson('Log Check', [1980, 280], 'POST', `={{ ${CFG('urls.log')} }}`, "={{ JSON.stringify($('Plan Typeform Check').first().json.log) }}", CREDS.airtable, {}, { executeOnce: true }),
+  ];
+  return {
+    name: 'Akari Waitlist · Typeform Safety Net',
+    nodes,
+    connections: {
+      'Daily 6:15am': { main: [to('Config')] },
+      'Run Now': { main: [to('Config')] },
+      Config: { main: [to('Get Webhooks')] },
+      'Get Webhooks': { main: [to('Get Form')] },
+      'Get Form': { main: [to('Get Responses')] },
+      'Get Responses': { main: [to('Get Waitlist')] },
+      'Get Waitlist': { main: [to('Plan Typeform Check')] },
+      'Plan Typeform Check': { main: [[...to('Webhook Off?'), ...to('Any Missed Sign-ups?'), ...to('Anything to Report?')]] },
+      'Webhook Off?': { main: [to('Switch Webhook On'), []] },
+      'Any Missed Sign-ups?': { main: [to('Split Missed Sign-ups'), []] },
+      'Split Missed Sign-ups': { main: [to('Send to Intake')] },
+      'Anything to Report?': { main: [to('Email the Team'), []] },
+      'Email the Team': { main: [to('Log Check')] },
+    },
+    pinData: {},
+    active: false,
+    settings: { executionOrder: 'v1', timezone: 'America/New_York', saveDataErrorExecution: 'all', saveDataSuccessExecution: 'none', callerPolicy: 'workflowsFromSameOwner' },
+    meta: { templateCredsSetupCompleted: false },
+    tags: [],
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const main = buildMain();
   const err = buildErrorWorkflow();
   const sync = buildGlofoxSync();
+  const safety = buildTypeformSafetyNet();
   writeFileSync(join(ROOT, 'n8n/akari-waitlist-automation.json'), `${JSON.stringify(main, null, 2)}\n`);
   writeFileSync(join(ROOT, 'n8n/akari-waitlist-error-alert.json'), `${JSON.stringify(err, null, 2)}\n`);
   writeFileSync(join(ROOT, 'n8n/akari-glofox-member-sync.json'), `${JSON.stringify(sync, null, 2)}\n`);
-  console.log(`main: ${main.nodes.length} nodes · error: ${err.nodes.length} nodes · glofox sync: ${sync.nodes.length} nodes`);
+  writeFileSync(join(ROOT, 'n8n/akari-typeform-safety-net.json'), `${JSON.stringify(safety, null, 2)}\n`);
+  console.log(`main: ${main.nodes.length} nodes · error: ${err.nodes.length} nodes · glofox sync: ${sync.nodes.length} nodes · typeform safety net: ${safety.nodes.length} nodes`);
 }
