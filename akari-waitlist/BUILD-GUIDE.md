@@ -190,6 +190,7 @@ Why: n8n drops credential references it can't match by ID when you import, even 
 | `dashboardUrl` | The "here" link at the end of the daily summary (e.g. a shared Airtable interface). Blank = the Airtable base |
 
 4. Workflow **Settings** → *Error workflow* → **Akari Waitlist · Error Alert**. Check the timezone is America/New_York (it's already set in the JSON).
+   In **Akari Waitlist · Error Alert** itself: set `fromEmail` to a verified SendGrid sender and `adminEmails` to real inboxes in its *Build Alert Email* node, and set Settings → *This workflow can be called by* → **Any workflow**. With the default (same owner only), alerts from workflows created through the API or in another project are refused silently.
 5. **Publish** (2.x) / **Activate** (1.x). The email links point at production webhook URLs, so response flows only work on a published workflow.
 
 ### 4.6 Typeform (one consolidated form)
